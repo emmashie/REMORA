@@ -15,6 +15,11 @@ There are currently 73 regression tests which are run as part of every PR on a r
 * 8 that assert a run reaches a behavior it reports in its log;
 * 13 that assert a misconfigured input fails for the stated reason.
 
+The GLS correction checks additionally test upstream fluxes, thickness-weighted
+advection floors, implicit-solve floors, and the stability limiter against independent
+reference calculations. A Seamount case checks tile independence, and moving-patch
+cases check adaptive restart in lockstep and subcycling; see :ref:`gls-closure-tests`.
+
 PnetCDF builds add two more that assert the structure of the refined grid, read from a NetCDF grid
 file's ``refinement`` variable (see :ref:`sec:ci-tagging-tests`).
 PnetCDF builds configured with ``-DREMORA_DATA_DIR=<path>``, a checkout of
@@ -22,7 +27,8 @@ PnetCDF builds configured with ``-DREMORA_DATA_DIR=<path>``, a checkout of
 IdealMiniGrid files (see :ref:`sec:ci-netcdf-data-tests`).
 
 The unit tests include ``DateClock``, ``LatLonRegrid``, ``BoundaryInterp``, ``StaggeredBilinear``,
-``KPP``, ``Shortwave``, ``BiologyInterface`` and ``TideMath``. PnetCDF builds additionally
+``KPP``, ``Shortwave``, ``BiologyInterface``, ``TideMath`` and ``GLS_math``.
+The ``GLS_math`` unit test is also labelled ``regression``. PnetCDF builds additionally
 register ``NCFormats`` and ``TidalBoundaryReader``.
 The PnetCDF PR workflow runs both regression and unit tests; the other PR workflows select
 regression tests. These CMake builds use AMReX from the submodule. See :ref:`Testing` for

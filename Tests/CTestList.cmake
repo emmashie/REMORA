@@ -316,13 +316,18 @@ endfunction(add_test_restart_exact)
 # additions override the base. Call it before the add_test_* function that runs the test.
 function(compose_test_input TEST_NAME BASE_NAME)
     compose_test_input_from_file(${TEST_NAME}
-        ${CMAKE_CURRENT_SOURCE_DIR}/test_files/${BASE_NAME}/${BASE_NAME}.i)
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_files/${BASE_NAME}/${BASE_NAME}.i ${ARGN})
 endfunction(compose_test_input)
 
 # As compose_test_input, with the base input given as a file path, e.g. an input in Exec/.
-# The additions file may be left out, to run the base input as it is.
+# The additions file may be left out, to run the base input as it is. An optional final
+# argument names the test_files directory of the additions, so several tests can share one.
 function(compose_test_input_from_file TEST_NAME base_file)
-    set(add_file ${CMAKE_CURRENT_SOURCE_DIR}/test_files/${TEST_NAME}/${TEST_NAME}_additions.i)
+    set(add_name ${TEST_NAME})
+    if(ARGC GREATER 2)
+        set(add_name ${ARGV2})
+    endif()
+    set(add_file ${CMAKE_CURRENT_SOURCE_DIR}/test_files/${add_name}/${add_name}_additions.i)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${base_file})
     file(READ ${base_file} base_text)
     set(add_text "")
@@ -1313,4 +1318,32 @@ foreach(mode lockstep subcycle)
     compose_test_input(GLS_regrid_restart_${mode} Channel_Test_ML_seam)
     add_test_checkpoint_restart(GLS_regrid_restart_${mode} "chk00001" "plt00003" accept
                                 "chk00003")
+endforeach()
+
+# Manufactured turbulence fields exercise the actual predictor and two-interface solve.
+foreach(case predictor bounds solve)
+    set(nz 3)
+    if(case STREQUAL "solve")
+        set(nz 4)
+    endif()
+    add_test_run(GLS_correction_${case} DoublyPeriodic remora_gls_correction
+      "amr.max_level=0 remora.n_cell=12 12 ${nz} remora.is_periodic=1 1 0 remora.bc.ylo.type=Periodic remora.bc.yhi.type=Periodic remora.fixed_dt=10 remora.max_step=0 remora.plot_int=-1 remora.check_int=-1 remora.vertical_mixing_type=gls remora.gls_stability_type=canuto_a remora.gls_Pmin=1e-5 test.case=${case}")
+endforeach()
+
+compose_test_input(GLS_Seamount_layout Seamount)
+add_test_layout(GLS_Seamount_layout GLS_Seamount_layout remora_gls_correction
+  "plt00003" "chk00003" "remora.omp_tile_size=8 8 1024000"
+  "remora.omp_tile_size=1024000 1024000 1024000")
+
+foreach(mode lockstep subcycle)
+    set(name GLS_adaptive_restart_${mode})
+    compose_test_input(${name} Channel_Test_ML_seam GLS_adaptive_restart)
+    if(mode STREQUAL "subcycle")
+        set(subcycle 1)
+    else()
+        set(subcycle 0)
+    endif()
+    add_test_layout(${name} ${name} remora_gls_correction "plt00003" "chk00003"
+      "remora.do_substep=${subcycle}"
+      "remora.do_substep=${subcycle} remora.restart=../runA/chk00002 test.case=evolve")
 endforeach()
