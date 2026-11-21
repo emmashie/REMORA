@@ -71,7 +71,7 @@ Run ``ctest -R GLS_regrid_ --output-on-failure`` for these channel-based checks:
 
 - ``GLS_regrid_lockstep`` and ``GLS_regrid_subcycle`` assert exact preservation of
   retained turbulence fields, coarse latest-slot mapping into both new history slots,
-  transfer of predictor values including endpoints, and bounds on interpolated values.
+  and transfer of predictor values including endpoints.
   A new patch spanning the periodic direction must have ghosts equal to their images.
 - ``GLS_regrid_restart_lockstep`` and ``GLS_regrid_restart_subcycle`` restart from a
   checkpoint before a timed refinement-box expansion. Both runs regrid and must produce

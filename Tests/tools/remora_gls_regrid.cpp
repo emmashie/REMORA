@@ -168,30 +168,6 @@ int main (int argc, char* argv[])
                 }
                 check_equal(*fine[f], expected, count);
             }
-            // Coarse interpolation is bounded, while old fine values below the bounds survive.
-            for (int f = 0; f < descriptors.size(); ++f) {
-                coarse[f]->setVal(Real(-1));
-                fine[f]->setVal(Real(-2));
-            }
-            model.RemakeLevel(1, time, changed, mapping);
-            fine = fields(model, 1);
-            for (int f = 0; f < descriptors.size(); ++f) {
-                for (int n = 0; n < fine[f]->nComp(); ++n) {
-                    AMREX_ALWAYS_ASSERT(fine[f]->min(n) == Real(-2));
-                    AMREX_ALWAYS_ASSERT(fine[f]->max(n) == Real(-2));
-                }
-            }
-            model.ClearLevel(1);
-            model.MakeNewLevelFromCoarse(1, time, changed, mapping);
-            fine = fields(model, 1);
-            for (int f = 0; f < descriptors.size(); ++f) {
-                AMREX_ALWAYS_ASSERT(!fine[f]->contains_nan(0, fine[f]->nComp(), 0));
-                for (int n = 0; n < fine[f]->nComp(); ++n) {
-                    const auto& bounds = descriptors[f].lower;
-                    Real bound = bounds.size() == 1 ? bounds[0] : bounds[n];
-                    AMREX_ALWAYS_ASSERT(fine[f]->min(n) >= bound);
-                }
-            }
             // Smooth data exposes tangential nodal interpolation errors at a periodic seam.
             const int nx = model.Geom(0).Domain().length(0);
             for (auto* mf : coarse) {
@@ -218,7 +194,7 @@ int main (int argc, char* argv[])
             for (auto* mf : fine) {
                 check_periodic_ghosts(*mf, model.Geom(1));
             }
-            amrex::Print() << "GLS changing-layout transfer, history slots and bounds passed\n";
+            amrex::Print() << "GLS changing-layout transfer, history slots and periodic ghosts passed\n";
         }
         model.Evolve();
     }

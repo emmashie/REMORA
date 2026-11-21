@@ -1455,10 +1455,8 @@ public:
 
     /** \brief Boundary and transfer rules for a GLS field. */
     struct GLSField {
-        const char* name;
         amrex::Vector<std::unique_ptr<amrex::MultiFab>>* levels;
         int bccomp; // -1 for fields filled without physical boundary conditions.
-        amrex::Vector<amrex::Real> lower;
         bool has_history;
     };
     /** \brief Describe the fields carried through a GLS regrid. */

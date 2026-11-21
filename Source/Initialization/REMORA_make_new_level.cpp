@@ -1576,18 +1576,17 @@ REMORA::fill_3d_masks (int lev)
     }
 }
 
-/** Describe each GLS field's boundary conditions, component bounds and history slots. */
+/** Describe each GLS field's boundary conditions and history slots. */
 Vector<REMORA::GLSField>
 REMORA::gls_fields ()
 {
-    return {{"tke",    &vec_tke,    tke_bc(),  {solverChoice.gls_Kmin}, true},
-            {"gls",    &vec_gls,    tke_bc(),  {solverChoice.gls_Pmin}, true},
-            {"Lscale", &vec_Lscale, -1,        {Real(0)}, false},
-            {"Akv",    &vec_Akv,    -1,        {solverChoice.Akv_bak}, false},
-            {"Akt",    &vec_Akt,    zvel_bc(), {solverChoice.Akt_bak[0],
-                                              solverChoice.Akt_bak[1]}, false},
-            {"Akk",    &vec_Akk,    -1,        {solverChoice.Akk_bak}, false},
-            {"Akp",    &vec_Akp,    -1,        {solverChoice.Akp_bak}, false}};
+    return {{&vec_tke,    tke_bc(),  true},
+            {&vec_gls,    tke_bc(),  true},
+            {&vec_Lscale, -1,        false},
+            {&vec_Akv,    -1,        false},
+            {&vec_Akt,    zvel_bc(), false},
+            {&vec_Akk,    -1,        false},
+            {&vec_Akp,    -1,        false}};
 }
 
 /**
@@ -1608,15 +1607,6 @@ REMORA::remap_gls_state (int lev, Real time,
         auto& coarse = *(*field.levels)[lev-1];
         const MultiFab* retained_fine = old_fine.empty() ? nullptr : old_fine[field_index].get();
         ++field_index;
-        iMultiFab interpolated(dst.boxArray(), dst.DistributionMap(), 1, dst.nGrowVect());
-        interpolated.setVal(1);
-        if (retained_fine) {
-            const auto& src_fine = *retained_fine;
-            iMultiFab retained(src_fine.boxArray(), src_fine.DistributionMap(), 1, 0);
-            retained.setVal(0);
-            interpolated.ParallelCopy(retained, 0, 0, 1, IntVect(0), dst.nGrowVect(),
-                                      geom[lev].periodicity());
-        }
 
         // The predictor step rebuilds only interior w levels. Its surface and bottom
         // values enter vertical advection, so transfer the predictor component too.
@@ -1649,21 +1639,6 @@ REMORA::remap_gls_state (int lev, Real time,
                     &face_cons_linear_interp, domain_bcs_type, bccomp);
                 // Nodal interpolation can leave seam ghosts different from their images.
                 dst_alias.FillBoundary(geom[lev].periodicity());
-            }
-
-            const Real lower = field.lower.size() == 1 ? field.lower[0] : field.lower[comp];
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
-#endif
-            for (MFIter mfi(dst_alias, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                auto values = dst_alias.array(mfi);
-                auto mask = interpolated.const_array(mfi);
-                ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
-                {
-                    if (mask(i,j,k)) {
-                        values(i,j,k) = amrex::max(values(i,j,k), lower);
-                    }
-                });
             }
         }
     }

@@ -42,8 +42,7 @@ With ``remora.vertical_mixing_type = gls``, regridding retains TKE and GLS histo
 length scale, viscosity and diffusivities in overlapping fine cells. Newly refined
 cells interpolate the coarse latest history into both fine history slots, and take
 the predictor (component 2) from coarse component 2. Retained cells keep all three
-components. Only interpolated values receive the GLS minimum and background-coefficient
-bounds. Levels made at startup initialize the closure as usual.
+components. Levels made at startup initialize the closure as usual.
 
 Static Mesh Refinement
 ----------------------
