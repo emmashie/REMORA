@@ -23,12 +23,21 @@ The short version:
   answers independent of tiling, thread count and vectorization.
 * Turn off the diagnostics you do not need: ``remora.sum_interval = -1``, ``remora.v = 0``,
   and plot and checkpoint intervals sized to what you will look at.
+* Set ``remora.fixed_dt`` when you know a stable time step. Without it, every step computes
+  the vertical velocity and a global CFL estimate (see `Time step and vertical velocity`_).
+* On refined runs, give every level a box count that divides evenly among the ranks, and
+  check the load balance REMORA prints for each level (see `Refined runs`_).
 
 Build configuration
 -------------------
 
 **Build type.** ``CMAKE_BUILD_TYPE=Release`` (the CMake default) or ``DEBUG=FALSE`` with
 GNU make. Debug builds are several times slower and change no answers.
+
+**Array initialization.** GNU make's ``TEST=TRUE`` (off by default; CMake has no
+equivalent) fills every newly allocated array with signalling NaNs so that reads of unset
+data trap. It costs about 8 % of a CPU step and changes no answers; use it to debug, not for
+production runs. Debug builds turn on the same fill.
 
 **Profiler.** ``-DAMReX_TINY_PROFILE=ON`` (CMake) or ``TINY_PROFILE=TRUE`` (GNU make) adds
 a small overhead and prints a table of timed regions at the end of the run. Two
@@ -156,6 +165,65 @@ Grid layout and regridding
 * The number of barotropic (fast) steps per baroclinic step, ``remora.ndtfast``, sets
   the cost of the 2D loop, which is the largest part of a single-level step. Use the
   smallest value that keeps the fast step stable.
+
+Time step and vertical velocity
+-------------------------------
+
+The time step does not need the true vertical velocity w, so a single-level run computes it
+only when something reads it: a plotfile or checkpoint, a regrid, or the CFL estimate. With
+``remora.fixed_dt`` set and ``remora.v = 0``, w is formed only for output. Without
+``remora.fixed_dt`` (or with ``remora.v`` above 0, which prints the estimate) w is formed
+every step, which cost about 9 % of the CPU step in our tests, plus a global reduction for
+the time step. Neither choice changes the answers of a run that uses the same time steps.
+
+Refined runs
+------------
+
+Each level's boxes are distributed over all the ranks separately, and with subcycling
+(``remora.do_substep = 1``, the default) a fine level takes several steps per coarse step.
+The levels take their steps one after another, and within a level's step the ranks exchange
+halos at every barotropic step, so at each exchange the ranks wait for the one with the most
+work on that level. What counts is therefore the balance of each level on its own: a rank
+that is light on one level cannot make up for being heavy on another. In a refined Upwelling
+run with 8 boxes per level on 3 ranks (3, 3 and 2 boxes), the rank with two boxes did 10 %
+less work on each level and spent the difference waiting in the exchanges; on 4 ranks (2
+boxes each) every level's work was even to 1 %.
+
+* Choose ``amr.max_grid_size`` (and the extent of the refined region) so that every level's
+  box count is a multiple of the number of ranks, or on CPUs at least several boxes per
+  rank. A box size that divides both the coarse domain and the refined patch evenly makes
+  this easy to check; the refined performance test uses 64 x 64 boxes on CPUs for this
+  reason. On GPUs the advice to use few, large boxes still holds, so aim for a box count per
+  level that is a multiple of the number of GPUs. AMReX cuts boxes only at multiples of the
+  blocking factor and makes none larger than ``amr.max_grid_size``, so a patch can get more
+  boxes than its width over the box size suggests: 250 cells with ``amr.max_grid_size = 64``
+  and a blocking factor of 5 cannot be cut into four pieces (pieces of at most 64 cells in
+  steps of 5 are at most 60 wide, and four cover only 240), so they become five 50-cell strips.
+* Check the line ``Level N load balance (...)`` REMORA prints for every new layout (see
+  :ref:`sec:LandLayout`). Its ``max/mean rank load`` is the busiest rank's load over the
+  average on that level, about the factor by which that level takes longer than it would
+  evenly split; ``boxes per rank`` shows the spread of box counts.
+* Boxes of different sizes need no special care: the default ``remora.load_balance = sfc``
+  cuts the space-filling curve where it balances best (see :ref:`sec:LandLayout`). Against
+  AMReX's own mapping (``remora.load_balance = amrex``), on refined Upwelling runs with one
+  thread per rank: with 8 boxes of 88 or 80 cells per level on 4 ranks (a 168 x 336 coarse
+  grid with 88-cell boxes), AMReX gave the ranks 1, 2, 2 and 3 boxes and ``sfc`` 2 each, and
+  the run took 14 % less time; with 12 boxes of 88 or 80 rows per level on 3 ranks, the
+  busiest rank's load over the mean went from 1.13 to 1.03 and the run took 8 % less time.
+* The extra work of boxes along the coarse-fine edge or on an open domain boundary is too
+  small to weigh: with boundary data on every side, the boundary conditions and the boundary
+  data took about 1 % of a rank's time and differed by under 0.5 % between ranks with and
+  without boundary boxes, and the coarse-fine fills differed by less.
+* A fine level whose boxes, grown by their ghost cells and one more cell, stay clear of the
+  domain boundary skips one halo exchange per barotropic step. When the refined region can
+  be placed a few cells away from the boundary at no cost to the science, do so.
+* Leave ``remora.cf_2d_fill_cache`` at its default of 1 (see :ref:`sec:cf2dcache`). The value
+  2 recomputes every cached fill to check it and is for testing only.
+* Static nests: set ``amr.regrid_int = -1`` (see above).
+
+For scale: on Perlmutter, the refined Upwelling problem (512 x 1024 x 40 coarse cells with
+a refined patch over the middle half at ratio 2) took within 5 % of the time per coarse step
+of the single-level 1024 x 2048 x 40 problem, on a CPU node and on four A100s.
 
 Land
 ----

@@ -234,6 +234,31 @@ function(add_test_r_selfcompare TEST_NAME TEST_EXE PLTFILE OPTIONS_A OPTIONS_B)
     )
 endfunction(add_test_r_selfcompare)
 
+# Run the same input twice under different runtime options and require the two plotfiles to
+# DIFFER. For an option whose point is to change the answer, without a gold file: an option
+# that silently does nothing makes the runs agree. Both plotfiles must exist, so a failed run
+# cannot pass by leaving fcompare nothing to compare.
+function(add_test_r_selfdiffer TEST_NAME TEST_EXE PLTFILE OPTIONS_A OPTIONS_B)
+
+    setup_test()
+
+    resolve_test_exe("${TEST_DIR}" "${TEST_EXE}" TEST_EXE)
+
+    set(FCOMPARE_TOLERANCE "-r 1e-11 --abs_tol 1.0e-11")
+    set(FCOMPARE_FLAGS "-a ${FCOMPARE_TOLERANCE}")
+    set(test_command sh -c "mkdir -p runA runB && cd runA && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i ${OPTIONS_A} > ../${TEST_NAME}.log 2>&1 && cd ../runB && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i ${OPTIONS_B} >> ../${TEST_NAME}.log 2>&1 && cd .. && test -d runA/${PLTFILE} && test -d runB/${PLTFILE} && ! ${FCOMPARE_EXE} ${FCOMPARE_FLAGS} runA/${PLTFILE} runB/${PLTFILE}")
+
+    add_test(${TEST_NAME} ${test_command})
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 5400
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log"
+    )
+endfunction(add_test_r_selfdiffer)
+
 # Run an input to the end with a checkpoint partway, restart a second run from CHKFILE, and
 # require the two final plotfiles to agree: a restart must continue the run it was saved from.
 # Needs no gold data.
@@ -300,6 +325,9 @@ function(compose_test_input TEST_NAME BASE_NAME)
          "${base_text}\n${add_text}")
 endfunction(compose_test_input)
 
+# Run the case with OPTIONS_A and with OPTIONS_B and require the same answer, cell by cell
+# (remora_subset_compare). An optional extra argument is a string run B's log must contain;
+# a second one is a string run A's log must contain.
 function(add_test_layout TEST_NAME INPUT_NAME TEST_EXE PLTFILE CHKFILE OPTIONS_A OPTIONS_B)
 
     setup_test(${INPUT_NAME})
@@ -311,10 +339,17 @@ function(add_test_layout TEST_NAME INPUT_NAME TEST_EXE PLTFILE CHKFILE OPTIONS_A
         set(CHK_CLAUSE " && ${SUBSET_COMPARE_EXE} --chk runB/${CHKFILE} runA/${CHKFILE}")
     endif()
     set(LOG_CLAUSE "")
-    if(NOT "${ARGN}" STREQUAL "")
-        set(LOG_CLAUSE " && grep -q -- \"${ARGN}\" ${TEST_NAME}.runB.log")
+    set(LOG_A_CLAUSE "")
+    list(LENGTH ARGN n_logs)
+    if(n_logs GREATER 0)
+        list(GET ARGN 0 log_b)
+        set(LOG_CLAUSE " && grep -q -- \"${log_b}\" ${TEST_NAME}.runB.log")
     endif()
-    set(test_command sh -c "mkdir -p runA runB && cd runA && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${INPUT_NAME}.i ${RUNTIME_OPTIONS} ${OPTIONS_A} > ../${TEST_NAME}.log 2>&1 && cd ../runB && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${INPUT_NAME}.i ${RUNTIME_OPTIONS} ${OPTIONS_B} > ../${TEST_NAME}.runB.log 2>&1 && cd .. && cat ${TEST_NAME}.runB.log >> ${TEST_NAME}.log && ${SUBSET_COMPARE_EXE} runB/${PLTFILE} runA/${PLTFILE}${CHK_CLAUSE}${LOG_CLAUSE}")
+    if(n_logs GREATER 1)
+        list(GET ARGN 1 log_a)
+        set(LOG_A_CLAUSE " && grep -q -- \"${log_a}\" ../${TEST_NAME}.log")
+    endif()
+    set(test_command sh -c "mkdir -p runA runB && cd runA && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${INPUT_NAME}.i ${RUNTIME_OPTIONS} ${OPTIONS_A} > ../${TEST_NAME}.log 2>&1${LOG_A_CLAUSE} && cd ../runB && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${INPUT_NAME}.i ${RUNTIME_OPTIONS} ${OPTIONS_B} > ../${TEST_NAME}.runB.log 2>&1 && cd .. && cat ${TEST_NAME}.runB.log >> ${TEST_NAME}.log && ${SUBSET_COMPARE_EXE} runB/${PLTFILE} runA/${PLTFILE}${CHK_CLAUSE}${LOG_CLAUSE}")
 
     add_test(${TEST_NAME} ${test_command})
     set_tests_properties(${TEST_NAME}
@@ -552,6 +587,20 @@ add_test_abort(Advection_current_factor_abort "remora_exec"
 compose_test_input(Advection_current_factor_unused_abort Advection)
 add_test_abort(Advection_current_factor_unused_abort "remora_exec"
     "remora.bulk_flux_current_factor applies only with remora.bulk_flux_relative_wind=true")
+# Shortwave penetration moves part of the surface shortwave below the top cell: with shortwave
+# it must change the answer, and with none it must change nothing.
+compose_test_input(Advection_sw_penetration Advection)
+add_test_r_selfdiffer(Advection_sw_penetration "remora_exec" "plt00001"
+    "remora.shortwave_penetration=true" "remora.shortwave_penetration=false")
+compose_test_input(Advection_sw_penetration_no_sw Advection)
+add_test_r_selfcompare(Advection_sw_penetration_no_sw "remora_exec" "plt00001"
+    "remora.shortwave_penetration=true" "remora.shortwave_penetration=false")
+compose_test_input(Advection_jerlov_type_abort Advection)
+add_test_abort(Advection_jerlov_type_abort "remora_exec"
+    "remora.jerlov_type must be I, IA, IB, II, III, 1C, 3C, 5C or 7C")
+compose_test_input(Advection_sw_penetration_no_bulk_abort Advection)
+add_test_abort(Advection_sw_penetration_no_bulk_abort "remora_exec"
+    "remora.shortwave_penetration needs the surface shortwave radiation")
 add_test_r(Advection_ML                 "remora_exec" "plt00010")
 add_test_r(Upwelling                    "remora_exec" "plt00010")
 add_test_r(Upwelling_GLS                "remora_exec" "plt00010")
@@ -571,6 +620,10 @@ compose_test_input(Seamount_ECB_tiled Seamount)
 add_test_layout(Seamount_ECB_tiled Seamount_ECB_tiled "remora_exec" "plt00003" "none"
     "remora.omp_tile_size=1024000 1024000 1024000" "remora.omp_tile_size=2 3 1024000")
 add_test_r(Channel_Test                 "remora_exec" "plt00010")
+# Akv, Akt, tke and gls in a plotfile at initialization, against the values the inputs set
+compose_test_input(Channel_Test_mixing_plot_vars Channel_Test)
+add_test_extrema(Channel_Test_mixing_plot_vars "remora_exec" "plt00000" 1e-12
+    Akv 1.0e-4 2.0e-4  Akt 5.0e-5 1.0e-4  tke 1.0e-5 1.0e-5  gls 2.0e-6 2.0e-6)
 add_test_r(DoubleGyre                   "remora_exec" "plt00010")
 # Walls on all sides, one box against six, with the 2D velocities not exchanged after their
 # boundary conditions on the fast steps (remora.cf_set_2d_bcs = 0): the barotropic fluxes
@@ -914,6 +967,43 @@ add_test_equiv(BC_normal_velocity_own_type BC_normal_velocity_slipwall "remora_e
 compose_test_input(BC_flather_no_zeta_data BC_per_variable)
 add_test_abort(BC_flather_no_zeta_data "remora_exec"
                "East boundary uses Flather for the normal barotropic velocity")
+if (REMORA_ENABLE_PNETCDF)
+    # Harmonic forcing must agree with independently sampled boundary time series.
+    add_test_equiv(TidalBoundary reference "remora_exec" "plt_tides00004" "plt_reference00004"
+                   0.005 x_velocity -0.0114 0.0340 y_velocity -0.0125 0.0314)
+    foreach (test TidalBoundary_clamped TidalBoundary_mixed)
+        compose_test_input(${test} TidalBoundary)
+        add_test_equiv(${test} reference "remora_exec" "plt_tides00004" "plt_reference00004")
+    endforeach ()
+    # No Flather side, so the tide file must change nothing
+    compose_test_input(TidalBoundary_withheld TidalBoundary)
+    add_test_equiv(TidalBoundary_withheld reference "remora_exec" "plt_tides00004"
+                   "plt_reference00004")
+    compose_test_input(TidalBoundary_unused TidalBoundary)
+    add_test_log(TidalBoundary_unused "remora_exec"
+                 "no tides on the West boundary, because its normal barotropic velocity (ubar) is not flather")
+    # Variants of TidalBoundary that read its data files from its test directory
+    compose_test_input(TidalBoundary_phase_units_abort TidalBoundary)
+    compose_test_input(TidalBoundary_restart TidalBoundary)
+    add_test_abort(TidalBoundary_phase_units_abort "remora_exec" "units must be 'degrees'")
+    add_test_restart(TidalBoundary_restart "remora_exec" "plt00004" "chk00002")
+else ()
+    compose_test_input(TidalBoundary_no_pnetcdf_abort TidalBoundary)
+    add_test_abort(TidalBoundary_no_pnetcdf_abort "remora_exec"
+                   "remora.tide_type = netcdf requires a PnetCDF build")
+endif ()
+# The tide type is checked while the inputs are read, so this needs no NetCDF.
+compose_test_input(TidalBoundary_type_abort TidalBoundary)
+add_test_abort(TidalBoundary_type_abort "remora_exec" "remora.tide_type must be none or netcdf")
+
+# Radiation conditions with nudging, with momentum nudging coefficients read from a file in
+# 1/day, on sides cut into several boxes. The boundary fill reads the coefficient in the
+# outermost ghost layer, so all of the ghost cells have to be converted to 1/s: a coefficient
+# left in 1/day makes the fill overshoot by a factor of about 1000 per step, and the overflow
+# trap stops the run.
+if (REMORA_ENABLE_PNETCDF)
+  add_test_run(BC_nudg_coeff_ghosts BC_nudg_coeff_ghosts "remora_exec" "")
+endif ()
 
 #=============================================================================
 # Barotropic substep count
@@ -997,6 +1087,22 @@ add_test_layout(DogboneAnalytic_loadbalance_sfc DogboneAnalytic_landlayout "remo
                 "plt00020" "none" "remora.load_balance=amrex remora.prob.mask_x_lo=-100. ${FULL_LAYOUT}"
                 "remora.load_balance=sfc remora.load_balance_land_weight=0 remora.prob.mask_x_lo=-100. ${FULL_LAYOUT}"
                 "${SFC_BOXES_PER_RANK}")
+# Boxes of 48 or 32 by 32 cells: AMReX's cut of the curve gives the two ranks 2 and 4 boxes
+# (its efficiency, mean over maximum load, is 0.8), the balanced cut 3 and 3, by cell count
+# alone. Both logs are checked, so the two runs are known to differ in layout. The answer must
+# not move with them.
+if(REMORA_ENABLE_MPI)
+    set(SFC_CUT_LOG_B "max/mean rank load 1.125 by weight, 1.125 by cell count")
+    set(SFC_CUT_LOG_A "SFC efficiency: 0.8")
+else()
+    set(SFC_CUT_LOG_B "boxes per rank 6 to 6")
+    set(SFC_CUT_LOG_A "SFC efficiency: 1")
+endif()
+set(SFC_CUT_BOXES "amr.max_grid_size_x=48 amr.max_grid_size_y=32")
+add_test_layout(DogboneAnalytic_loadbalance_sfc_cut DogboneAnalytic_landlayout "remora_exec"
+                "plt00020" "chk00020"
+                "remora.load_balance=amrex DistributionMapping.verbose=1 ${SFC_CUT_BOXES} ${FULL_LAYOUT}"
+                "${SFC_CUT_BOXES} ${FULL_LAYOUT}" "${SFC_CUT_LOG_B}" "${SFC_CUT_LOG_A}")
 add_test_layout(DogboneAnalytic_drop DogboneAnalytic_landlayout "remora_exec"
                 "plt00020" "chk00020" "${FULL_LAYOUT}" "remora.drop_dry_boxes=true")
 add_test_layout(DogboneAnalytic_MLdrop DogboneAnalytic_MLlandlayout "remora_exec"

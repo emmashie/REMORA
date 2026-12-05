@@ -150,6 +150,11 @@ say the baseline was right, and it cannot notice a feature that has silently sto
     1e-11. For an invariant between two code paths, such as a driver that must reproduce another at a
     degenerate setting, or output frequency not changing the answer. Needs no gold file.
 
+``add_test_r_selfdiffer``
+    Run one input twice under two sets of command-line options and require both plotfiles to exist and
+    to *differ* beyond 1e-11. For an option whose point is to change the answer, without a gold file: an
+    option that silently does nothing makes the runs agree.
+
 ``add_test_restart``
     Run an input to the end with a checkpoint partway, restart a second run from the named checkpoint,
     and require the two final plotfiles to agree: a restart must continue the run it was saved from.
@@ -206,6 +211,19 @@ rather than assumed.
   refinement ratios 1 to 4, every fine cell center (the strip's end cells included) and every fine
   node must reproduce a linear profile exactly, using only coarse points inside the strip. It needs
   no NetCDF, so it runs in every build.
+- ``REMORA_StaggeredBilinear_test.cpp`` (ctest ``StaggeredBilinear``) tests the bilinear value used to
+  interpolate grid coordinates onto a refined level, in ``REMORA_StaggeredBilinear.H``: a bilinear field
+  is reproduced exactly, extrapolation included, and a longitude or angle crossing a branch cut (the date
+  line, the prime meridian in [0, 360), pi) gives the continuous field's value on the branch of the
+  nearest coarse value. It needs no NetCDF, so it runs in every build.
+- ``REMORA_KPP_test.cpp`` (ctest ``KPP``) tests the turbulent velocity scales of the KPP vertical
+  mixing scheme (Large et al. 1994) in ``REMORA_KPP.H`` against closed forms: in each stability
+  regime, in the free-convection limit of zero stress, and across the regime boundaries, where the
+  profiles are continuous to three figures. It needs no NetCDF, so it runs in every build.
+- ``REMORA_Shortwave_test.cpp`` (ctest ``Shortwave``) tests the Jerlov shortwave absorption profile
+  in ``REMORA_Shortwave.H``: the coefficients of all nine water types against ROMS's table, and the
+  fraction of the surface flux reaching the surface and 10 m against the two-band closed form. It
+  needs no NetCDF, so it runs in every build.
 - ``REMORA_Biology_test.cpp`` (ctest ``BiologyInterface``) tests the biology interface in
   ``Source/Biology`` without running the model: the tracers Fennel and ECB declare and their order,
   finding a tracer's state component by name, configuring each model from its ROMS defaults, constant and
@@ -221,7 +239,19 @@ rather than assumed.
   default distribution, two boxes at opposite corners on one rank, and a single box that leaves every
   rank but one with nothing to read. It is also labelled ``regression``, so the PnetCDF CI runs it.
 
-The forcing interpolation as a whole needs PnetCDF and data files, so it is not in ctest; the developer
+- ``REMORA_TideMath_test.cpp`` (ctest ``TideMath``) checks degree-based phase lags, phase wrapping,
+  coefficient interpolation and time arguments with calendar-sized reference times. It needs no NetCDF.
+- ``REMORA_TidalBoundary_test.cpp`` (ctest ``TidalBoundaryReader``, PnetCDF builds only) checks the
+  actual boundary reader on two MPI ranks against independently evaluated harmonics. It covers all
+  four sides, normal and tangential components, repeated and decreasing time requests, shifted epochs,
+  disabled tides and refinement ratios of 2 in x and 3 in y. It also executes the boundary kernels on
+  the device in GPU builds.
+
+The PnetCDF PR workflow runs both the regression and unit labels, including ``TideMath`` and
+``TidalBoundaryReader``. Tidal model variants also check clamped elevation and tangential
+velocities, mixed Flather/outflow sides with clamped elevation, and unused-tide warnings.
+
+The lat-lon forcing interpolation as a whole needs PnetCDF and data files, so it is not in ctest; the developer
 lane ``Exec/IdealMiniGrid/inputs_frc_latlon`` and ``Tests/tools/make_latlon_forcing_test_data.py``
 make a lat-lon forcing file and a rotated grid, run, and check the result exactly.
 

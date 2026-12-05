@@ -11,6 +11,7 @@
 
 #include <REMORA_Constants.H>
 #include <REMORA_DateClock.H>
+#include <REMORA_Shortwave.H>
 #include "REMORA_IndexDefines.H"
 
 /** \brief Type of coupling between levels in AMR */
@@ -81,6 +82,11 @@ enum class GridScaleType {
 /** \brief surface momentum flux */
 enum class SMFluxType {
     analytic, netcdf
+};
+
+/** \brief Boundary tidal forcing */
+enum class TideType {
+    none, netcdf
 };
 
 /** \brief surface wind */
@@ -175,6 +181,26 @@ struct SolverChoice {
 
         pp.queryAdd("use_curvilinear_grid", use_curvilinear_grid);
 
+        std::string tide_type_string = "none";
+        pp.queryAdd("tide_type", tide_type_string);
+        if (amrex::toLower(tide_type_string) == "none") {
+            tide_type = TideType::none;
+        } else if (amrex::toLower(tide_type_string) == "netcdf") {
+            tide_type = TideType::netcdf;
+        } else {
+            amrex::Abort("remora.tide_type must be none or netcdf");
+        }
+        pp.queryAdd("nc_tide_file", nc_tide_file);
+        if (tide_type == TideType::netcdf) {
+#ifdef REMORA_USE_NETCDF
+            if (nc_tide_file.empty()) {
+                amrex::Abort("remora.tide_type = netcdf requires remora.nc_tide_file");
+            }
+#else
+            amrex::Abort("remora.tide_type = netcdf requires a PnetCDF build");
+#endif
+        }
+
         // Whether to do rivers. By default, rivers are temp and salt sources. Rivers
         // have to be momentum sources.
         pp.queryAdd("do_rivers", do_rivers);
@@ -239,6 +265,24 @@ struct SolverChoice {
         }
 
         pp.queryAdd("bulk_fluxes",bulk_fluxes);
+        pp.queryAdd("shortwave_penetration", shortwave_penetration);
+        {
+            std::string jerlov_string = "I";
+            pp.queryAdd("jerlov_type", jerlov_string);
+            const std::string jt = amrex::toLower(jerlov_string);
+            if      (jt == "i")   { jerlov_type = JerlovType::I; }
+            else if (jt == "ia")  { jerlov_type = JerlovType::IA; }
+            else if (jt == "ib")  { jerlov_type = JerlovType::IB; }
+            else if (jt == "ii")  { jerlov_type = JerlovType::II; }
+            else if (jt == "iii") { jerlov_type = JerlovType::III; }
+            else if (jt == "1c")  { jerlov_type = JerlovType::C1; }
+            else if (jt == "3c")  { jerlov_type = JerlovType::C3; }
+            else if (jt == "5c")  { jerlov_type = JerlovType::C5; }
+            else if (jt == "7c")  { jerlov_type = JerlovType::C7; }
+            else {
+                amrex::Abort("remora.jerlov_type must be I, IA, IB, II, III, 1C, 3C, 5C or 7C");
+            }
+        }
         {
             std::string scheme_string = "coare30";
             pp.queryAdd("bulk_flux_scheme", scheme_string);
@@ -399,6 +443,9 @@ struct SolverChoice {
         }
         if (eminusp and !bulk_fluxes) {
             amrex::Abort("Evaporation minus precipitation (E-P) requires bulk flux parametrizations (remora.bulk_fluxes=true)");
+        }
+        if (shortwave_penetration and !bulk_fluxes and !atm2ocn_flux_mode) {
+            amrex::Abort("remora.shortwave_penetration needs the surface shortwave radiation that remora.bulk_fluxes=true or flux coupling provides");
         }
         if (bulk_flux_relative_wind and !bulk_fluxes) {
             amrex::Abort("remora.bulk_flux_relative_wind requires bulk flux parametrizations (remora.bulk_fluxes=true)");
@@ -927,6 +974,11 @@ struct SolverChoice {
     bool        use_curvilinear_grid  = false;
 
     bool        bulk_fluxes           = false;
+    // Absorb the shortwave part of the surface heat flux over depth with a Jerlov
+    // double-exponential profile (ROMS SOLAR_SOURCE), instead of all in the top cell
+    bool        shortwave_penetration = false;
+    // Jerlov water type, whose coefficients jerlov_coefficients gives
+    JerlovType  jerlov_type           = JerlovType::I;
     // The COARE version of the bulk flux's Charnock parameter and scalar roughness
     // lengths: coare30 (Fairall et al. 2003; ROMS with COARE_30 defined) or coare35
     // (Edson et al. 2013; ROMS's default). The rest of the bulk flux follows myROMS
@@ -1172,6 +1224,9 @@ struct SolverChoice {
     bool do_any_clim_nudg = false;
 
     bool boundary_from_netcdf = false;
+
+    TideType tide_type = TideType::none;
+    std::string nc_tide_file;
 };
 
 #endif

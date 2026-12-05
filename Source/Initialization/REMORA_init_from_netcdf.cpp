@@ -6,6 +6,7 @@
 #include <REMORA_Constants.H>
 #include <REMORA_prob_common.H>
 #include <REMORA_DataStruct.H>
+#include <REMORA_PeriodicImage.H>
 
 using namespace amrex;
 
@@ -130,7 +131,7 @@ unwrap_to_first_cell (NCLocalFab& local, Real period)
     auto arr = fab.array();
     ParallelFor(fab.box(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
     {
-        arr(i,j,k) -= period * std::round((arr(i,j,k) - ref) / period);
+        arr(i,j,k) = nearest_periodic_image(arr(i,j,k), ref, period);
     });
     Gpu::streamSynchronize();
 }
@@ -972,6 +973,21 @@ REMORA::init_bdry_from_netcdf (int lev)
                                                                 phys_bc_need_data[ivar], is_2d[ivar], rx, ry,
                                                                 solverChoice.time_ref, verbose)));
         boundary_series[lev][ivar]->Initialize();
+        if (solverChoice.tide_type == TideType::netcdf &&
+            (ivar == bdy_zeta() || ivar == bdy_ubar() || ivar == bdy_vbar())) {
+            GpuArray<bool, AMREX_SPACEDIM*2> tide_sides{};
+            for (int dir = 0; dir < 2; ++dir) {
+                const int normal_var = (dir == 0) ? bdy_ubar() : bdy_vbar();
+                const int normal_bc = (dir == 0) ? ubar_bc() : vbar_bc();
+                if (ivar == bdy_zeta() || ivar == normal_var) {
+                    tide_sides[dir] = domain_bcs_type[normal_bc].lo(dir) == REMORABCType::flather;
+                    tide_sides[dir+AMREX_SPACEDIM] =
+                        domain_bcs_type[normal_bc].hi(dir) == REMORABCType::flather;
+                }
+            }
+            boundary_series[lev][ivar]->InitializeTides(solverChoice.nc_tide_file,
+                                                       tide_sides, Verbose());
+        }
     }
 }
 
@@ -1254,7 +1270,10 @@ REMORA::convert_inv_days_to_inv_s (MultiFab* mf) {
     for ( MFIter mfi(*mf, TilingIfNotGPU()); mfi.isValid(); ++mfi )
     {
         Array4<Real> const& arr = mf->array(mfi);
-        Box bx = mfi.growntilebox(IntVect(NGROW,NGROW,0));
+        // All of the ghost cells: the radiation boundary conditions average the coefficient onto
+        // a face from the cells on either side, which at the end of a box reaches the outermost
+        // ghost layer
+        Box bx = mfi.growntilebox(mf->nGrowVect());
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             arr(i,j,k) *= inv_days_to_inv_s;
         });

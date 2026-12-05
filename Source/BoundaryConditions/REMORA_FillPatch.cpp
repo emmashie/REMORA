@@ -3,26 +3,104 @@
 #include <REMORA_IndexDefines.H>
 #include <REMORA_TimeInterpolatedData.H>
 #include <REMORA_BitwiseDiff.H>
+#include <REMORA_BoxLocalLoops.H>
+#include <REMORA_MaskPoints.H>
+
+#include <optional>
 
 using namespace amrex;
 
 PhysBCFunctNoOp null_bc;
 
 namespace {
-/** \brief dst(comp) = src(comp) wherever mask is set, ghost cells included */
-void copy_on_mask (MultiFab& dst, const MultiFab& src, const iMultiFab& mask, int comp)
+/** \brief d = a at the listed cells */
+struct CopyOnMask
 {
+    Array4<Real> d;
+    Array4<Real const> a;
+    const Dim3* pts;
+
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    void operator() (int p) const noexcept
+    {
+        const Dim3 c = pts[p];
+        d(c.x,c.y,c.z) = a(c.x,c.y,c.z);
+    }
+};
+
+/** \brief CopyOnMask for three fields in one loop: points [0, n0) of f0, then [n0, n01) of f1,
+ *         then those of f2 */
+struct CopyOnMask3
+{
+    CopyOnMask f0;
+    CopyOnMask f1;
+    CopyOnMask f2;
+    int n0;
+    int n01;
+
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    void operator() (int p) const noexcept
+    {
+        if (p < n0) {
+            f0(p);
+        } else if (p < n01) {
+            f1(p - n0);
+        } else {
+            f2(p - n01);
+        }
+    }
+};
+
+/** \brief dst(comp) = src(comp) at the cells of pts (where the mask it lists is set), ghost
+ *         cells included */
+void copy_on_mask (MultiFab& dst, const MultiFab& src, const MaskPoints& pts, int comp)
+{
+    BL_PROFILE("copy_on_mask()");
+    AMREX_ASSERT(pts.matches(dst) && pts.matches(src));
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
-    for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        auto d = dst.array(mfi, comp);
-        auto a = src.const_array(mfi, comp);
-        auto m = mask.const_array(mfi);
-        ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
-        {
-            if (m(i,j,k)) { d(i,j,k) = a(i,j,k); }
-        });
+    for (MFIter mfi(dst); mfi.isValid(); ++mfi) {
+        ParallelFor(pts.size(mfi), CopyOnMask{dst.array(mfi, comp), src.const_array(mfi, comp),
+                                              pts.data(mfi)});
+    }
+}
+
+/** \brief copy_on_mask for three fields on one layout (any index types). On GPU one launch
+ *         per box covers all three. */
+void copy_on_mask3 (MultiFab* const dst[3], const MultiFab* const src[3],
+                    const MaskPoints* const pts[3], int comp)
+{
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        BL_PROFILE("copy_on_mask3()");
+        // Box b of every field runs in the same launch, on box b's stream
+        for (int n = 1; n < 3; ++n) {
+            AMREX_ASSERT(amrex::convert(dst[n]->boxArray(), IntVect(0))
+                             == amrex::convert(dst[0]->boxArray(), IntVect(0))
+                         && dst[n]->DistributionMap() == dst[0]->DistributionMap());
+        }
+        for (int n = 0; n < 3; ++n) {
+            AMREX_ASSERT(pts[n]->matches(*dst[n]) && pts[n]->matches(*src[n]));
+        }
+        for (MFIter mfi(*dst[0]); mfi.isValid(); ++mfi) {
+            const int b = mfi.index();
+            const int n0 = pts[0]->size(mfi);
+            const int n01 = n0 + pts[1]->size(mfi);
+            ParallelFor(n01 + pts[2]->size(mfi),
+                        CopyOnMask3{CopyOnMask{dst[0]->array(b, comp), src[0]->const_array(b, comp),
+                                               pts[0]->data(mfi)},
+                                    CopyOnMask{dst[1]->array(b, comp), src[1]->const_array(b, comp),
+                                               pts[1]->data(mfi)},
+                                    CopyOnMask{dst[2]->array(b, comp), src[2]->const_array(b, comp),
+                                               pts[2]->data(mfi)},
+                                    n0, n01});
+        }
+        return;
+    }
+#endif
+    for (int n = 0; n < 3; ++n) {
+        copy_on_mask(*dst[n], *src[n], *pts[n], comp);
     }
 }
 
@@ -445,7 +523,7 @@ REMORA::FillPatch (int lev, Real time, MultiFab& mf_to_fill, Vector<MultiFab*> c
         }
 
         if (hit && cf_2d_fill_cache == 1) {
-            copy_on_mask(mf_to_fill, *cache->vals, *cache->mask, icomp);
+            copy_on_mask(mf_to_fill, *cache->vals, cache->pts, icomp);
             mf_to_fill.FillBoundary(icomp, 1, mf_to_fill.nGrowVect(), geom[lev].periodicity());
         } else {
             Vector<MultiFab*> fmf = {mfs[lev], mfs[lev]};
@@ -484,7 +562,7 @@ REMORA::FillPatch (int lev, Real time, MultiFab& mf_to_fill, Vector<MultiFab*> c
                                  + ")");
                 }
             } else if (cacheable) {
-                copy_on_mask(*cache->vals, mf_to_fill, *cache->mask, icomp);
+                copy_on_mask(*cache->vals, mf_to_fill, cache->pts, icomp);
                 cache->gen[icomp]  = gen;
                 cache->time[icomp] = time;
                 cache->src[icomp]  = crse_src;
@@ -611,19 +689,33 @@ REMORA::replay_cf_2d_fills (int lev, Real time, int knew, int know, Real dt2d,
         FPr_ubar[lev-1].FillSetKept(*mfs[0], time, domain_bcs_type, check);
         FPr_vbar[lev-1].FillSetKept(*mfs[1], time, domain_bcs_type, check);
     }
-    for (int n = 0; n < 3; ++n) {
-        copy_on_mask(*mfs[n], *cache[n]->vals, *cache[n]->mask, knew);
+    {
+        BoxLocalLoops copy_local;
+        const MultiFab* vals[3]   = {cache[0]->vals.get(), cache[1]->vals.get(), cache[2]->vals.get()};
+        const MaskPoints* pts[3]  = {&cache[0]->pts, &cache[1]->pts, &cache[2]->pts};
+        copy_on_mask3(mfs, vals, pts, knew);
     }
     if (before_exchange) { before_exchange(); }
     const Periodicity& per = geom[lev].periodicity();
-    amrex::FillBoundary(Vector<MultiFab*>{mfs[0], mfs[1], mfs[2]},
-                        Vector<int>{knew, knew, knew}, Vector<int>{1, 1, 1},
-                        Vector<IntVect>{mfs[0]->nGrowVect(), mfs[1]->nGrowVect(),
-                                        mfs[2]->nGrowVect()},
-                        Vector<Periodicity>{per, per, per});
-    for (int n = 0; n < 3; ++n) {
-        FillPatchBCs(lev, time, *mfs[n], bccomp[n], bdy[n], knew, 1, 0, know, dt2d, *mf_calc[n]);
+    exchange_then_sync([&] {
+        amrex::FillBoundary(Vector<MultiFab*>{mfs[0], mfs[1], mfs[2]},
+                            Vector<int>{knew, knew, knew}, Vector<int>{1, 1, 1},
+                            Vector<IntVect>{mfs[0]->nGrowVect(), mfs[1]->nGrowVect(),
+                                            mfs[2]->nGrowVect()},
+                            Vector<Periodicity>{per, per, per});
+    });
+    {
+        // Without boundary data from files, the conditions read and write only each box's own
+        // data. zeta's periodic corners, which FillPatchBCs would fill last, are an exchange, so
+        // they are filled after these loops.
+        std::optional<BoxLocalLoops> bc_local;
+        if (!solverChoice.boundary_from_netcdf) { bc_local.emplace(); }
+        for (int n = 0; n < 3; ++n) {
+            FillPatchBCs(lev, time, *mfs[n], bccomp[n], bdy[n], knew, 1, 0, know, dt2d,
+                         *mf_calc[n], false);
+        }
     }
+    mfs[2]->EnforcePeriodicity(per);
 
     if (check) {
         for (int n = 0; n < 3; ++n) {
@@ -645,7 +737,9 @@ REMORA::replay_cf_2d_fills (int lev, Real time, int knew, int know, Real dt2d,
  * dropped and the mask is rebuilt: the ghost cells a two-level fill of mf writes, which is
  * the coarse-fine ghost region together with whatever the interpolater's patches overlap.
  * Rather than restate AMReX's region logic, run the same fill on a probe whose ghost cells
- * hold a sentinel no fill can produce (valid cells 0, parent 1) and mark what changed.
+ * hold a sentinel no fill can produce (valid cells 0, parent 1) and mark what changed. The
+ * record and replay copy only the cells so marked, from a list of them (CF2DCache::pts); the
+ * mask itself stays for the checks of remora.cf_2d_fill_cache = 2.
  *
  * @param[in] lev     fine level
  * @param[in] slot    cache slot (0 ubar, 1 vbar, 2 zeta)
@@ -711,6 +805,7 @@ REMORA::cf_2d_cache_entry (int lev, int slot, const MultiFab& mf, const MultiFab
             m(i,j,k) = (cv(i,j,k) == 0 && pr(i,j,k) != sentinel) ? 1 : 0;
         });
     }
+    c.pts.define(*c.mask, 1);
 }
 
 /**
@@ -1098,7 +1193,7 @@ REMORA::FillCoarsePatchMap (int lev, Real time, MultiFab* mf_to_fill, MultiFab* 
                          const MultiFab& mf_calc,
                                amrex::Interpolater* mapper)
 {
-    BL_PROFILE_VAR("FillCoarsePatch()",FillCoarsePatch);
+    BL_PROFILE_VAR("REMORA::FillCoarsePatchMap()",FillCoarsePatch);
     AMREX_ASSERT(lev > 0);
 
     MultiFab* mask = nullptr;
@@ -1285,6 +1380,7 @@ cc_vel_bdy_mult (REMORA_BC bc, bool is_normal)
 void
 REMORA::FillBdyCCVels (int lev, MultiFab& mf_cc_vel)
 {
+    BL_PROFILE("REMORA::FillBdyCCVels()");
     // Impose bc's at domain boundaries
     Box domain(Geom(lev).Domain());
 
