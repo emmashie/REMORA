@@ -209,8 +209,9 @@ rather than assumed.
 - ``REMORA_BoundaryInterp_test.cpp`` (ctest ``BoundaryInterp``) tests how NetCDF boundary data is
   interpolated along a boundary onto a refined level, in ``REMORA_BoundaryInterpMath.H``. For
   refinement ratios 1 to 4, every fine cell center (the strip's end cells included) and every fine
-  node must reproduce a linear profile exactly, using only coarse points inside the strip. It needs
-  no NetCDF, so it runs in every build.
+  node must reproduce a linear profile exactly, using only coarse points inside the strip. So must
+  a clamped value placed across the boundary at a fine ghost-cell center. It needs no NetCDF, so it
+  runs in every build.
 - ``REMORA_StaggeredBilinear_test.cpp`` (ctest ``StaggeredBilinear``) tests the bilinear value used to
   interpolate grid coordinates onto a refined level, in ``REMORA_StaggeredBilinear.H``: a bilinear field
   is reproduced exactly, extrapolation included, and a longitude or angle crossing a branch cut (the date
@@ -219,7 +220,9 @@ rather than assumed.
 - ``REMORA_KPP_test.cpp`` (ctest ``KPP``) tests the turbulent velocity scales of the KPP vertical
   mixing scheme (Large et al. 1994) in ``REMORA_KPP.H`` against closed forms: in each stability
   regime, in the free-convection limit of zero stress, and across the regime boundaries, where the
-  profiles are continuous to three figures. It needs no NetCDF, so it runs in every build.
+  profiles are continuous to three figures. It also tests the double-diffusive diffusivities in the
+  salt fingering and diffusive convection regimes against their closed forms, and that they are
+  zero outside them. It needs no NetCDF, so it runs in every build.
 - ``REMORA_Shortwave_test.cpp`` (ctest ``Shortwave``) tests the Jerlov shortwave absorption profile
   in ``REMORA_Shortwave.H``: the coefficients of all nine water types against ROMS's table, and the
   fraction of the surface flux reaching the surface and 10 m against the two-band closed form. It

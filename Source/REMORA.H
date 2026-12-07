@@ -294,6 +294,9 @@ public:
     void ApplyAtmosphericFluxes (const amrex::Vector<amrex::MultiFab*>& states, amrex::Real time);
     //! Fill a driver-supplied surface field on levels above 0 from the level below
     void fill_finer_levels_from_driver (amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mf_vec);
+    //! Fill every driver-supplied surface field on levels above 0 from level 0, and mask the
+    //! fluxes that are masked at an exchange
+    void fill_driver_fields_on_finer_levels ();
     //! Latch so the flux validation block prints once per run unless remora.v >= 1
     bool m_reported_atm_flux_validation = false;
     //! Worst wet surface temperature extremes (K) and NaN count already warned about;
@@ -843,6 +846,9 @@ public:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_alpha;
     /** \brief Saline contraction coefficient (3D) */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_beta;
+    /** \brief Ratio of thermal expansion to saline contraction coefficient (3D), for KPP
+     *  double-diffusive mixing */
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_alfaobeta;
 
     /** \brief Weights for calculating avg1 in 2D advance */
     amrex::Vector<amrex::Real> vec_weight1;
@@ -1101,6 +1107,7 @@ public:
                   const amrex::Array4<amrex::Real      >& bvf,
                   const amrex::Array4<amrex::Real      >& alpha,
                   const amrex::Array4<amrex::Real      >& beta,
+                  const amrex::Array4<amrex::Real      >& alfaobeta,
                   const amrex::Array4<amrex::Real const>& Hz,
                   const amrex::Array4<amrex::Real const>& z_w,
                   const amrex::Array4<amrex::Real const>& z_r,
@@ -1115,6 +1122,7 @@ public:
                   const amrex::Array4<amrex::Real      >& rhoA,
                   const amrex::Array4<amrex::Real      >& rhoS,
                   const amrex::Array4<amrex::Real      >& bvf,
+                  const amrex::Array4<amrex::Real      >& alfaobeta,
                   const amrex::Array4<amrex::Real const>& Hz,
                   const amrex::Array4<amrex::Real const>& z_w,
                   const amrex::Array4<amrex::Real const>& z_r,
@@ -1131,6 +1139,7 @@ public:
                   const amrex::Array4<amrex::Real      >& bvf,
                   const amrex::Array4<amrex::Real      >& alpha,
                   const amrex::Array4<amrex::Real      >& beta,
+                  const amrex::Array4<amrex::Real      >& alfaobeta,
                   const amrex::Array4<amrex::Real const>& Hz,
                   const amrex::Array4<amrex::Real const>& z_w,
                   const amrex::Array4<amrex::Real const>& z_r,
@@ -1481,6 +1490,12 @@ public:
                          const amrex::Vector<std::unique_ptr<amrex::MultiFab>>& old_fine);
     /** \brief Set vertical mixing coefficients from analytic */
     void set_analytic_vmix (int lev);
+    /** \brief Set Akv and Akt to their background values */
+    void set_vmix_background (int lev);
+    /** \brief Fill the ghost cells of Akv and Akt */
+    void fill_vmix_ghosts (int lev);
+    /** \brief Set vertical mixing coefficients from the KPP interior scheme */
+    void kpp_vmix (int lev);
     /** \brief Initialize GLS variables */
     void init_gls_vmix (int lev, SolverChoice solver_choice);
     /** \brief Prestep for GLS calculation */
