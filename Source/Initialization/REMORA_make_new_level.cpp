@@ -1576,6 +1576,9 @@ void
 REMORA::remap_gls_state (int lev, Real time,
                         const Vector<std::unique_ptr<MultiFab>>& old_fine)
 {
+    // The transfer without boundary conditions leaves ghosts beyond physical walls untouched.
+    init_gls_vmix(lev, solverChoice);
+
     const int coarse_latest = istep[lev-1] % 2;
     int field_index = 0;
     for (const auto& field : gls_fields()) {
