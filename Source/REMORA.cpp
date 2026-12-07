@@ -571,10 +571,6 @@ REMORA::InitData ()
     // Fill ghost cells/faces
     for (int lev = 0; lev <= finest_level; ++lev)
     {
-        if (lev > 0 && cf_width >= 0) {
-            Construct_REMORAFillPatchers(lev);
-        }
-
         if (restart_chkfile == "") {
             FillPatch(lev, t_new[lev], *cons_new[lev], cons_new, BCVars::cons_bc, BdyVars::t, 0, true, false,0,0,zero,*cons_new[lev]);
             FillPatch(lev, t_new[lev], *xvel_new[lev], xvel_new, xvel_bc(), BdyVars::u, 0, true, false,0,0,zero,*xvel_new[lev]);
@@ -631,6 +627,11 @@ REMORA::InitData ()
 }
 
 /**
+ * Make the fill patchers between level lev and the level below it, which live in slot lev-1
+ * of FPr_c, FPr_u and the rest, on the current layouts. A slot is made the first time its fine
+ * level appears; for a level made again after a regrid removed it, the slot is redefined in
+ * place. RemakeLevel redefines it with Define_REMORAFillPatchers.
+ *
  * @param[in   ] lev    level to operate on
  */
 void
@@ -638,6 +639,13 @@ REMORA::Construct_REMORAFillPatchers (int lev)
 {
     BL_PROFILE("REMORA::Construct_REMORAFillPatchers()");
     amrex::Print() << ":::Construct_REMORAFillPatchers " << lev << std::endl;
+
+    // Levels appear in order, so slot lev-1 is either there already or the next to add
+    AMREX_ALWAYS_ASSERT(int(FPr_c.size()) >= lev-1);
+    if (int(FPr_c.size()) >= lev) {
+        Define_REMORAFillPatchers(lev);
+        return;
+    }
 
     auto& ba_fine  = cons_new[lev  ]->boxArray();
     auto& ba_crse  = cons_new[lev-1]->boxArray();
