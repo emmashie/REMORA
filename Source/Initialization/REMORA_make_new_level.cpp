@@ -1672,10 +1672,12 @@ REMORA::remap_gls_state (int lev, Real time,
         if (field.has_history) {
             // Coarse-to-fine interpolation can undershoot the physical floors. The
             // corrector uses both history fields in fractional powers and denominators.
+            // Floor the ghost copies too so prestep advection uses the same values
+            // on both sides of each shared box face.
             const Real minimum = field.levels == &vec_tke ? solverChoice.gls_Kmin
                                                           : solverChoice.gls_Pmin;
             const auto& state = dst.arrays();
-            ParallelFor(dst, IntVect(0), 2,
+            ParallelFor(dst, dst.nGrowVect(), 2,
                         [=] AMREX_GPU_DEVICE (int box, int i, int j, int k, int comp) noexcept
             {
                 Real& value = state[box](i,j,k,comp);
